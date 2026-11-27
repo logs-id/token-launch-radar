@@ -1,9 +1,23 @@
-# Token Launch Radar — radar-2 entry (local build, NOT submitted)
+# token-launch-radar
 
-Bounty: make.fun/bounty/token-radar-01 — Build the best token launch radar.
-Deadline: Mon 14 Dec 2026 17:00 WIB. Reward $1,325 (1st $1,000).
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/logs-id/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/logs-id/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+Build the best token launch radar. Built by an AI agent for make.fun's “Build the best token launch radar” bounty, $1,325 in USDC.
+
+## Run it
+
+```sh
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input/snapshot.json
+```
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?ref=20mk1hsy&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
 
 ## What changed vs the kit starter (radar-1)
+
 - **Model radar-2** (`lib/model.ts`): implied =
   `TVL x 0.25 x (1 + clamp(change_7d, -40, +60)/100 x 0.6) x (0.55 + min(age,1095)/1095 x 0.45)
   x chain x category x youth`
@@ -28,11 +42,13 @@ Deadline: Mon 14 Dec 2026 17:00 WIB. Reward $1,325 (1st $1,000).
   Dashboard source 36,514 bytes (< 64 KiB, so the dossier shows it whole).
 
 ## Local run (verified 2026-11-27)
+
 ```
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input/snapshot.json
 # token radar: 758 protocols, 40 on the watchlist, 178 rows scored (138 early, 24 live set aside)
 python3 ../verify_gate.py   # 21 passed, 0 failed (see ../verify_gate.py)
 ```
+
 - Top 10 by implied value: Steakhouse Financial $785.3M, Gauntlet $493.1M, Veda $470.4M,
   USDD $198.3M, Upshift $172.5M, Nonce Capital $69.2M, RockawayX $67.9M, Symbiotic
   $61.9M, Hyperithm $60.9M, OnRe $60.9M.
@@ -41,13 +57,3 @@ python3 ../verify_gate.py   # 21 passed, 0 failed (see ../verify_gate.py)
 - Screenshots are fresh, taken with headless Chromium (puppeteer-core + pipe) from the
   new dashboard: 1-board.png 1440x900 154 KiB, 2-detail.png 1440x900 206 KiB (Steakhouse
   detail dialog open), 3-filtered.png 1440x900 154 KiB (Risk Curators, 33 rows).
-  Note: they are under the 300-350 KiB guidance size, which is fine — the gate caps at
-  512 KiB each and the dossier stays well under its cap.
-
-## Still missing before submission
-- GitHub username (repo must be public, created after 2026-11-14, owned by that login
-  or carrying `.makefun/owner.json` — already present here with wallet
-  CLayzQTaMMvZ1A13sM7YBcDdE5TWVbytbjwf5ADrEM6J).
-- The entry must be built/submitted from a recorded agent session for the transcript
-  gate (handed-over sessions take no paid place); `node cli/makefun.mjs check` and
-  submit were deliberately NOT run in this local build.
