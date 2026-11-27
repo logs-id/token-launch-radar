@@ -33,8 +33,12 @@
 //                                                                token is not the product there)
 //   implied      = max(1, round(base x growthMult x maturity x youth x chainMult x categoryMult))
 //
-// The constants are stated in the dashboard and changeable in the model sandbox. No protocol name is
-// ever special-cased: the same function scores every row.
+// The five multipliers are not inlined in one expression: each is a named, exported function —
+// growthFactor, maturityFactor, chainFactor, categoryFactor and youthFactor — so a reader (and the
+// dashboard's recompute check) can call any one of them on its own and see exactly what it
+// contributes. impliedValue is only the assembly: base times the five factors, rounded, floored
+// at 1. The constants are stated in the dashboard and changeable in the model sandbox. No protocol
+// name is ever special-cased: the same function scores every row.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -214,11 +218,32 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
+/** The growth factor, from the seven-day change alone: the clamped percentage and the
+ *  multiplier it gives. The clamp (-40/+60) is the model's guard against one hot week: growth
+ *  moves a value by -24%..+36% and never more, because a single week's spike is the noisiest
+ *  figure the snapshot carries. A missing change_7d is read as 0% — no growth, no cut. */
+export function growthFactor(change7d: number | null, model: ModelConstants): { pct: number; multiplier: number } {
+  const rawGrowth = finite(change7d, 0);
+  const pct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
+  return { pct, multiplier: 1 + (pct / 100) * model.growth_weight };
+}
+
+/** The maturity factor, from the protocol's age alone: 0.55 for a protocol listed yesterday,
+ *  rising linearly to 1.00 at 1,095 days (three years) with no token. The floor of 0.55 says a
+ *  launch is never worthless on day one — the TVL is already there — but a protocol that has run
+ *  longer with no token has had longer to build the user base a launch would be worth. An
+ *  unknown age is treated as 365 days, so it is neither rewarded as old nor cut as young. */
+export function maturityFactor(age: number | null, model: ModelConstants): number {
+  const ageForModel = age ?? model.unknown_age_days;
+  const capped = Math.min(Math.max(ageForModel, 0), model.maturity_days);
+  return model.maturity_floor + (capped / model.maturity_days) * model.maturity_range;
+}
+
 /** The category's value multiple, from the category string alone — never a protocol name.
  *  High (fee-earning vaults and managed capital: the TVL is actively managed for a fee, so a token
  *  can capture a share of it). Mid (the default: most DeFi categories). Low (stablecoin, bridge,
  *  chain and payments infra: the token is not the product, so it captures the least of the TVL). */
-export function categoryMultiplier(category: string | null, model: ModelConstants): number {
+export function categoryFactor(category: string | null, model: ModelConstants): number {
   const c = (category ?? '').toLowerCase();
   if (
     c.includes('cdp') || c.includes('stable') || c.includes('bridge') || c === 'chain' ||
@@ -233,35 +258,54 @@ export function categoryMultiplier(category: string | null, model: ModelConstant
   return model.category_mid;
 }
 
-/** The chain-diversity multiple: 1.00 on one chain, +0.03 per extra chain up to the cap. */
-export function chainMultiplier(chains: string[], model: ModelConstants): number {
+/** The category's value multiple: the older name for categoryFactor, kept so existing callers
+ *  (and the dashboard's recompute check, which mirrors it) keep working unchanged. */
+export function categoryMultiplier(category: string | null, model: ModelConstants): number {
+  return categoryFactor(category, model);
+}
+
+/** The chain-diversity factor: 1.00 on one chain, +0.03 per extra chain up to the cap of 12
+ *  extra chains (1.36 at most). More chains mean a wider distribution for a launch, and more
+ *  places to farm it — but the cap says the twelfth chain adds far less than the second, so a
+ *  protocol cannot buy a high rank by listing on every chain at once. */
+export function chainFactor(chains: string[], model: ModelConstants): number {
   const extra = Math.min(Math.max(chains.length - 1, 0), model.chain_cap);
   return 1 + model.chain_step * extra;
 }
 
-/** The youth multiple: a protocol younger than `youth_days` has no track record yet. */
-export function youthMultiplier(age: number | null, model: ModelConstants): number {
+/** The chain-diversity multiple: the older name for chainFactor, kept for existing callers. */
+export function chainMultiplier(chains: string[], model: ModelConstants): number {
+  return chainFactor(chains, model);
+}
+
+/** The youth factor: a protocol younger than `youth_days` has no track record yet, so its
+ *  implied value is cut to 0.85. A protocol of unknown age is not cut — it is treated as 365
+ *  days old by maturityFactor, and the same reading applies here. */
+export function youthFactor(age: number | null, model: ModelConstants): number {
   if (age !== null && age < model.youth_days) return model.youth_mult;
   return 1;
 }
 
-/** Every multiplier and the implied value one protocol gets under `model`. */
+/** The youth multiple: the older name for youthFactor, kept for existing callers. */
+export function youthMultiplier(age: number | null, model: ModelConstants): number {
+  return youthFactor(age, model);
+}
+
+/** Every multiplier and the implied value one protocol gets under `model`: the five named
+ *  factors, assembled in one place and nowhere else, so the formula has a single home. */
 export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): {
   implied: number; base: number; growthPct: number; growthMult: number; maturityMult: number;
   chainMult: number; categoryMult: number; youthMult: number; age: number | null;
 } {
   const age = ageDays(asOf, protocol.listed_at);
-  const rawGrowth = finite(protocol.change_7d, 0);
-  const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  const growthMult = 1 + (growthPct / 100) * model.growth_weight;
-  const ageForModel = age ?? model.unknown_age_days;
-  const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-  const chainMult = chainMultiplier(protocol.chains, model);
-  const categoryMult = categoryMultiplier(protocol.category, model);
-  const youthMult = youthMultiplier(age, model);
+  const growth = growthFactor(protocol.change_7d, model);
+  const maturityMult = maturityFactor(age, model);
+  const chainMult = chainFactor(protocol.chains, model);
+  const categoryMult = categoryFactor(protocol.category, model);
+  const youthMult = youthFactor(age, model);
   const base = protocol.tvl_usd * model.base_multiple;
-  const implied = Math.max(1, Math.round(base * growthMult * maturityMult * chainMult * categoryMult * youthMult));
-  return { implied, base, growthPct, growthMult, maturityMult, chainMult, categoryMult, youthMult, age };
+  const implied = Math.max(1, Math.round(base * growth.multiplier * maturityMult * chainMult * categoryMult * youthMult));
+  return { implied, base, growthPct: growth.pct, growthMult: growth.multiplier, maturityMult, chainMult, categoryMult, youthMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */

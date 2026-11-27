@@ -42,6 +42,20 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-ki
   detail view with the full model breakdown (base value, growth/maturity/chain/category/
   youth multipliers) and a recompute check against board.json. Static, no network URLs.
   Dashboard source 38,314 bytes (< 64 KiB, so the dossier shows it whole).
+- **Summary strip**: a strip above the board totals exactly the rows currently shown —
+  total implied value, protocols shown, watchlist protocols shown, combined TVL — and
+  re-totals on every filter, search or tab change, so it never disagrees with the table
+  below it. On the live-token tab it totals the live set's market cap instead. A
+  **Reset filter** button beside Export clears search, category, chain and the
+  watchlist toggle in one click and shows the whole board again.
+- **Named model factors**: the implied-value formula is no longer one inlined expression.
+  `lib/model.ts` exports five named, documented factor functions — `growthFactor`
+  (clamped 7d change), `maturityFactor` (age with no token), `chainFactor` (extra
+  chains), `categoryFactor` (category group), `youthFactor` (under-90-days cut) — and
+  `impliedValue` only assembles them; the dashboard's `app.js` mirrors the same five
+  functions under the same names for its recompute check. Same arithmetic, same board:
+  the 178-row board is byte-identical to the pre-refactor run (verified by diffing
+  `board.json` before and after).
 - **Export CSV**: the board has an Export CSV button that downloads the rows currently
   shown (after search, filters and sorting) as `token-launch-radar.csv` with rank, name,
   category, chain, TVL and implied value per row. The board also has a sortable

@@ -78,6 +78,23 @@ a { color: var(--accent); }
 .field > button.export { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 .perm { color: var(--muted); }
 .count { margin-left: auto; color: var(--muted); font-size: 13px; align-self: center; }
+.field > button.reset { background: var(--surface); border-color: var(--border); color: var(--muted); }
+.field > button.reset:hover { color: var(--ink); border-color: var(--muted); }
+
+/* The summary strip above the board: four totals for the rows currently shown, in one
+   row on wide screens and two-by-two below 900px. The first figure (total implied value)
+   is the strip's headline, so it reads in the accent colour; the other three read as
+   plain numbers. The strip re-totals on every render, so it always agrees with the table
+   below it — filter the board and the strip follows. */
+.summary-strip {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--step-4);
+  padding: var(--step-4) var(--step-5); margin-bottom: var(--step-4);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel);
+}
+.summary-stat { display: grid; gap: 2px; min-width: 0; }
+.summary-stat span { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.summary-stat b { font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.summary-stat:first-child b { color: var(--accent); }
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }
 .table-wrap { overflow-x: auto; }
@@ -135,6 +152,8 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
 @media (max-width: 900px) {
   .shell { padding: var(--step-4); }
   .lede { grid-template-columns: 1fr; gap: var(--step-4); }
+  .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--step-3); padding: var(--step-4); }
+  .summary-stat b { font-size: 16px; }
   .facts { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: var(--step-4); }
   .field input { min-width: 0; width: 100%; }
 }

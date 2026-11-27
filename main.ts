@@ -45,6 +45,19 @@ if (!existsSync(inputFile)) {
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
+
+// Warn about protocols the snapshot carries with no usable TVL: a zero or missing TVL scores
+// an implied value of $1 (the model's floor) and can never rank, so it is almost always a
+// data gap in the snapshot rather than a real protocol. The warning names the slugs so the
+// run's reader can check them against the source; it never stops the run, because the board
+// the gate checks is built from the rows that do score.
+const zeroTvl = snapshot.protocols.filter((p) => !Number.isFinite(p.tvl_usd) || p.tvl_usd <= 0);
+if (zeroTvl.length > 0) {
+  const names = zeroTvl.slice(0, 10).map((p) => p.slug).join(', ');
+  process.stderr.write(
+    `token radar: warning: ${zeroTvl.length} protocol${zeroTvl.length === 1 ? '' : 's'} in the snapshot ha${zeroTvl.length === 1 ? 's' : 've'} zero or missing TVL and will score the $1 floor: ${names}${zeroTvl.length > 10 ? ` and ${zeroTvl.length - 10} more` : ''}\n`,
+  );
+}
 const { board, radar } = buildRadar(snapshot);
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
@@ -87,12 +100,19 @@ for (const name of shots) {
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
-// A short summary on stdout: the five strongest rows and the board's total implied value.
-const totalImplied = board.reduce((sum, r) => sum + r.implied_value_usd, 0);
-const topFive = board.slice(0, 5).map((r) => `  #${r.rank} ${r.name}: $${r.implied_value_usd.toLocaleString('en-US')}`);
-process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n` +
-    `token radar: top 5 by implied value:\n${topFive.join('\n')}\n` +
-    `token radar: total implied value of the ${board.length}-row board: $${totalImplied.toLocaleString('en-US')}\n`,
-);
+// A short summary on stdout: the board's shape, the five strongest rows and the board's
+// total implied value. Kept in one function so the run's last lines stay the same shape
+// whatever the snapshot holds: a count line, a wrote line, the top five, and the total.
+function printSummary(board: { rank: number; name: string; implied_value_usd: number }[]): void {
+  const totalImplied = board.reduce((sum, r) => sum + r.implied_value_usd, 0);
+  const topFive = board.slice(0, 5).map((r) => `  #${r.rank} ${r.name}: $${r.implied_value_usd.toLocaleString('en-US')}`);
+  const median = board.length > 0 ? board[Math.floor(board.length / 2)]!.implied_value_usd : 0;
+  process.stdout.write(
+    `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+      `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n` +
+      `token radar: top 5 by implied value:\n${topFive.join('\n')}\n` +
+      `token radar: total implied value of the ${board.length}-row board: $${totalImplied.toLocaleString('en-US')} (median row: $${median.toLocaleString('en-US')})\n`,
+  );
+}
+
+printSummary(board);
