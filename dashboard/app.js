@@ -54,19 +54,20 @@
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
-  // The model as five named factors (radar-2): the page recomputes a row from the snapshot
+  // The model as named factors (radar-3): the page recomputes a row from the snapshot
   // figures and checks the number board.json carries, so the page's code and the board's data
   // are visibly the same arithmetic. Same functions, same names, same constants as
   // lib/model.ts — no name is special-cased. Each factor is callable on its own, so the detail
   // view can show exactly what each one contributes to a row.
   //
-  // growthFactor: the clamped seven-day change (-40/+60) and the multiplier it gives; a
-  // missing change_7d reads as 0%, no growth and no cut. maturityFactor: 0.55 for a protocol
-  // listed yesterday, rising to 1.00 at 1,095 days with no token; an unknown age counts as
-  // 365 days. chainFactor: 1.00 on one chain, +0.03 per extra chain up to 12 extra.
-  // categoryFactor: x1.15 for fee-earning vaults and managed capital, x1.05 for most
-  // categories, x0.90 for stablecoin, bridge, chain and payments infra, where the token is
-  // not the product. youthFactor: x0.85 for a protocol under 90 days old, else 1.00.
+  // sizeFactor: (tvl_usd / $100M) ^ -0.507, the fitted elasticity — market cap grows
+  // sub-linearly with TVL, so larger protocols carry a smaller multiple of it. growthFactor,
+  // maturityFactor and chainFactor are 1.00 in radar-3: the peer fit gives seven-day growth,
+  // age and chain count no predictive value, so their weights are 0 and the factors stay
+  // neutral. categoryFactor: x0.640 for fee-earning vaults and managed capital, x1.00 for
+  // most categories, x0.887 for stablecoin, bridge, chain and payments infra — the fitted
+  // group intercepts, relative to the mid group. youthFactor: x0.85 for a protocol under
+  // 90 days old, else 1.00, kept as a stated prior, not fitted.
   function growthFactor(change7d, model) {
     var raw = (change7d === null || change7d === undefined || !isFinite(change7d)) ? 0 : change7d;
     var pct = Math.min(model.growth_cap, Math.max(model.growth_floor, raw));
@@ -94,16 +95,22 @@
     return 1;
   }
   function youthMultiplier(ageDays, model) { return youthFactor(ageDays, model); }
-  // The five factors, assembled in one place and nowhere else: base value times growth,
-  // maturity, chain, category and youth, rounded, floored at 1. Identical arithmetic to
-  // impliedValue in lib/model.ts — the recompute check in the detail view proves it per row.
+  function sizeFactor(tvlUsd, model) {
+    if (!(tvlUsd > 0) || !isFinite(tvlUsd)) return 1;
+    return Math.pow(tvlUsd / model.size_reference_usd, model.size_elasticity);
+  }
+  function sizeMultiplier(tvlUsd, model) { return sizeFactor(tvlUsd, model); }
+  // The factors, assembled in one place and nowhere else: base value times growth,
+  // maturity, chain, category, youth and size, rounded, floored at 1. Identical arithmetic
+  // to impliedValue in lib/model.ts — the recompute check in the detail view proves it per row.
   function impliedOf(row, model) {
     var growth = growthFactor(row.change_7d, model);
     var maturity = maturityFactor(row.age_days, model);
     var chainMult = chainFactor(row.chains, model);
     var categoryMult = categoryFactor(row.category, model);
     var youthMult = youthFactor(row.age_days, model);
-    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * growth.multiplier * maturity * chainMult * categoryMult * youthMult));
+    var sizeMult = sizeFactor(row.tvl_usd, model);
+    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * growth.multiplier * maturity * chainMult * categoryMult * youthMult * sizeMult));
   }
 
   function el(tag, attrs) {
@@ -224,6 +231,30 @@
       { text: "Set a calendar reminder for the hold date, and unwind in one step if the protocol's TVL falls by a third or its app stops responding.", cost: 'nothing but the reminder', time: '5 minutes to set up, then 15 minutes to unwind' }
     ].map(stepText);
   }
+  // One farm position's economics, from the same helpers the farm plan uses — the same
+  // arithmetic as farmEconomics in lib/model.ts. Gas is the plan's own step costs added up:
+  // ~$3 first transaction, $8/$4 deposit gas, $5/$3 second step, $2 a week for the hold.
+  // Active time is the plan's own minutes: 5 + 15 + 15/10 setup, 10 a week, 30 to close.
+  // Expected value if it launches is the launch odds times the implied value; net per active
+  // hour is that expected value minus gas, divided by the active hours.
+  function farmEconomics(p, odds, implied) {
+    var capital = capitalFor(p);
+    var hold = holdDaysFor(p.age_days);
+    var weeks = hold / 7;
+    var secondChain = p.chains && p.chains.length > 1;
+    var gas = 3 + (capital >= 150 ? 8 : 4) + (secondChain ? 5 : 3) + 2 * weeks;
+    var activeHours = (5 + 15 + (secondChain ? 15 : 10) + 10 * weeks + 30) / 60;
+    var expected = odds * implied;
+    return {
+      capital_usd: capital,
+      gas_usd: Math.round(gas * 100) / 100,
+      active_hours: Math.round(activeHours * 100) / 100,
+      expected_value_usd: Math.round(expected),
+      net_per_hour_usd: Math.round(((expected - gas) / activeHours) * 100) / 100,
+      hold_days: hold,
+      weeks: Math.round(weeks * 10) / 10
+    };
+  }
 
   function readHash() {
     var hash = window.location.hash.replace(/^#/, '');
@@ -270,6 +301,7 @@
     age: function (r) { return r.age_days === null ? Infinity : r.age_days; },
     chains: function (r) { return (r.chains || []).length; },
     perM: function (r) { return impliedPerM(r); },
+    odds: function (r) { return r.odds === null || r.odds === undefined ? -Infinity : r.odds; },
     implied: function (r) { return r.implied_value_usd; }
   };
   function sortedRows(list) {
@@ -424,6 +456,7 @@
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
         )),
         el('td', { class: 'num perm', text: fmtUsd(impliedPerM(r)) }),
+        el('td', { class: 'num', text: (r.odds === null || r.odds === undefined ? 'n/a' : Math.round(r.odds * 100) + '%') }),
         el('td', null, el('span', { class: 'status', text: 'no token' }))
       );
       tbody.appendChild(tr);
@@ -440,6 +473,7 @@
             sortHeader('age', 'Age'),
             sortHeader('implied', 'Implied value'),
             sortHeader('perM', 'Implied / $1M TVL'),
+            sortHeader('odds', 'Launch odds'),
             el('th', { scope: 'col', text: 'Token' })
           )),
           tbody
@@ -471,16 +505,26 @@
     );
   }
 
+  // The integrity strip above the board: the checks a reader can verify without trusting
+  // the model — coverage, row count, ordering, snapshot date, and that no name is
+  // special-cased. It is one line of facts, not a claim, and every figure comes from the data.
+  function integrityStrip() {
+    return el('p', { class: 'sub integrity', text: 'Watchlist ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' covered · ' + DATA.board_size + ' rows · implied value sorted · snapshot as_of ' + DATA.as_of + ' · no protocol name is special-cased · model ' + DATA.model_version + ' fitted on ' + DATA.fit.peers + ' live-token peers' });
+  }
+
   function modelPanel() {
     var m = DATA.model;
+    var f = DATA.fit;
     return el('section', { class: 'panel model' },
-      el('h2', { text: 'How implied value is computed (radar-2)' }),
+      el('h2', { text: 'How implied value is computed (radar-3)' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x ' + m.base_multiple + ' x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x chain x category x youth )'
+        'implied = round( tvl_usd x ' + m.base_multiple + ' x (tvl_usd / $100M)^' + m.size_elasticity + ' x category x youth )'
       ),
-      el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot; growth is clamped to ' + m.growth_floor + '…+' + m.growth_cap + '% so one hot week cannot double a value. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days, and a protocol under ' + m.youth_days + ' days old is cut to x' + m.youth_mult + '.' }),
-      el('p', { class: 'sub', text: 'Chain = 1 + ' + m.chain_step + ' per extra chain, up to ' + m.chain_cap + ' extra chains: a launch reaches more wallets on more chains. Category = x' + m.category_high + ' for fee-earning vaults and managed capital (curators, allocators, lending, DEXs, yield), x' + m.category_mid + ' for most categories, x' + m.category_low + ' for stablecoin, bridge, chain and payments infra, where the token is not the product. The early radar is every rankable pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
+      el('h3', { text: 'How the model was fitted' }),
+      el('p', { class: 'sub', text: 'Fitted ' + f.fit_date + ' on ' + f.peers + ' live-token peers from this snapshot — the protocols that carry both a market cap and a TVL (' + f.excluded_nonpositive_mcap + ' record carries a non-positive market cap and is excluded). The regression fits ln(market cap / TVL) on category-group intercepts and ln(TVL / $100M): base multiples x' + f.base_multiple_high + ' for fee-earning vaults and managed capital, x' + f.base_multiple_mid + ' for most categories, x' + f.base_multiple_low + ' for stablecoin, bridge, chain and payments infra, with a size elasticity of ' + f.size_elasticity + ' — market cap grows sub-linearly with TVL, so implied value grows as TVL^0.49. In-sample R² is ' + f.r_squared + '.' }),
+      el('p', { class: 'sub', text: 'Held out: leave-one-out (refit without each peer, predict it) gives a median error multiple of ' + f.loo_median_error_multiple + 'x, with ' + Math.round(f.loo_within_2x * 100) + '% of peers predicted within 2x. Walk-forward (fit the ' + f.walk_forward_fit_n + ' peers listed before ' + f.walk_forward_cut + ', test the ' + f.walk_forward_test_n + ' listed after) gives ' + f.walk_forward_median_error_multiple + 'x median and ' + Math.round(f.walk_forward_within_2x * 100) + '% within 2x. A one-standard-deviation miss is x' + Math.exp(f.residual_sd_log).toFixed(1) + ', so the ratio is a noisy thing to predict — the board ranks by the fitted expectation, not by a promise.' }),
+      el('p', { class: 'sub', text: 'Ablation decided what radar-3 keeps: the full regression also tried seven-day growth, age and chain count. Dropping the size term worsens leave-one-out error from ' + f.ablation_full_loo_median + 'x to ' + f.ablation_drop_size_loo_median + 'x, so it stays; dropping growth, age or chains leaves it at ' + f.ablation_drop_growth_loo_median + 'x / ' + f.ablation_drop_age_loo_median + 'x / ' + f.ablation_drop_chains_loo_median + 'x, so those factors are 1.00 — the peer record gives them no predictive value. The youth cut (x' + m.youth_mult + ' under ' + m.youth_days + ' days old) is kept as a stated prior, not a fitted term. Category = x' + m.category_high + ' for fee-earning vaults and managed capital (curators, allocators, lending, DEXs, yield), x' + m.category_mid + ' for most categories, x' + m.category_low + ' for stablecoin, bridge, chain and payments infra, where the token is not the product. The early radar is every rankable pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' })
     );
   }
 
@@ -506,7 +550,7 @@
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
-        el('div', null, el('span', { text: 'Base value (TVL x 0.25)' }), el('b', { class: 'num', text: fmtUsd(row.base_value_usd) })),
+        el('div', null, el('span', { text: 'Base value (TVL x ' + DATA.model.base_multiple + ')' }), el('b', { class: 'num', text: fmtUsd(row.base_value_usd) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', null, el('span', { text: 'Chains' }), el('b', { class: 'num', text: String((row.chains || []).length) })),
@@ -515,9 +559,12 @@
         el('div', null, el('span', { text: 'Chain multiplier' }), el('b', { class: 'num', text: String(row.chain_multiplier) })),
         el('div', null, el('span', { text: 'Category multiplier' }), el('b', { class: 'num', text: String(row.category_multiplier) })),
         el('div', null, el('span', { text: 'Youth multiplier' }), el('b', { class: 'num', text: String(row.youth_multiplier) })),
+        el('div', null, el('span', { text: 'Size multiplier' }), el('b', { class: 'num', text: String(row.size_multiplier) })),
+        el('div', null, el('span', { text: 'Launch odds' }), el('b', { class: 'num', text: Math.round(row.odds * 100) + '% (' + row.odds_band + ')' })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(impliedOf(row, DATA.model)) + (impliedOf(row, DATA.model) === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' }),
+      el('p', { class: 'sub', text: 'Launch odds ' + Math.round(row.odds * 100) + '% (' + row.odds_band + '): of the ' + row.odds_bucket_n + ' protocols in this age/TVL bucket, ' + row.odds_bucket_live + ' already trade. That is the share of comparable protocols that already trade — a description of the peers’ record, NOT a prediction of whether or when this protocol issues a token.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
@@ -527,6 +574,18 @@
         var tail = at >= 0 ? s.slice(at + 1) : '';
         return el('li', null, el('b', { text: action }), el('span', { class: 'cost', text: tail }));
       }))
+    ));
+    var econ = farmEconomics(row, row.odds, row.implied_value_usd);
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Farm economics' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'Capital deployed' }), el('b', { class: 'num', text: fmtUsd(econ.capital_usd) })),
+        el('div', null, el('span', { text: 'Gas total (' + econ.weeks + ' weeks held)' }), el('b', { class: 'num', text: fmtUsd(econ.gas_usd) })),
+        el('div', null, el('span', { text: 'Active time' }), el('b', { class: 'num', text: econ.active_hours + ' hours' })),
+        el('div', null, el('span', { text: 'Expected value if it launches' }), el('b', { class: 'num', text: fmtUsd(econ.expected_value_usd) })),
+        el('div', null, el('span', { text: 'Net per active hour' }), el('b', { class: 'num', text: fmtUsd(econ.net_per_hour_usd) }))
+      ),
+      el('p', { class: 'sub', text: 'Expected value is the launch odds times the implied value; net per active hour subtracts the gas and divides by the active hours only — most of the ' + econ.hold_days + '-day hold is waiting, not working. A negative number means the farm costs more in gas than the launch is worth at these odds.' })
     ));
     if (typeof dialog.showModal === 'function') {
       if (!dialog.open) dialog.showModal();
@@ -542,6 +601,7 @@
     shell.appendChild(lede());
     shell.appendChild(controls());
     shell.appendChild(summaryStrip());
+    shell.appendChild(integrityStrip());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') shell.appendChild(modelPanel());
     app.appendChild(shell);

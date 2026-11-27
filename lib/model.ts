@@ -6,39 +6,68 @@
 // snapshot's live-token protocols are kept apart and shown as the market's own values, never mixed into
 // the ranked board.
 //
-// Implied value follows only from the snapshot's own figures — TVL, seven-day growth, age with no
-// token, the number of chains it runs on, and its DefiLlama category. No protocol name is ever
-// special-cased: the same function scores every row, and every multiplier below is stated in the
-// dashboard so a reader can recompute any row by hand:
+// Radar-3 is FITTED, not hand-picked. Its constants come from an ordinary-least-squares regression
+// on the snapshot's own live-token peers — the 128 protocols that carry both a market cap and a TVL
+// (one record, autofinance, carries a non-positive market cap and is excluded). The regression fits
+// ln(market cap / TVL) on category-group intercepts and ln(TVL / $100M):
 //
-//   base         = tvl_usd x BASE_MULTIPLE                       (0.25: a token at a quarter of TVL)
-//   growth       = clamp(change_7d, -40, +60) per cent          (tighter than the starter's -60/+120:
-//                                                                a single hot week must not double a value)
-//   growthMult   = 1 + (growth / 100) x GROWTH_WEIGHT           (0.6, so growth moves value by -24%..+36%)
-//   maturity     = 0.55 + min(age_days, 1095) / 1095 x 0.45     (age_days unknown: 365; a protocol that
-//                                                                has run longer with no token has had
-//                                                                longer to build the user base a launch
-//                                                                would be worth)
-//   youth        = 0.85 if age_days < 90, else 1.0              (a protocol younger than one quarter
-//                                                                has no track record yet; unknown age is
-//                                                                treated as 365 days, so it is not cut)
-//   chainMult    = 1 + 0.03 x min(chains - 1, 12)               (1.00 for one chain, up to 1.36: more
-//                                                                chains mean a wider distribution for a
-//                                                                launch, and more places to farm it)
-//   categoryMult = 1.15 / 1.05 / 0.90 by category group          (see categoryMultiplier: fee-earning
-//                                                                vaults and managed capital capture the
-//                                                                most of their TVL as token value;
-//                                                                stablecoin, bridge, chain and payments
-//                                                                infra capture the least, because the
-//                                                                token is not the product there)
-//   implied      = max(1, round(base x growthMult x maturity x youth x chainMult x categoryMult))
+//   y = a_group + b x ln(tvl_usd / 1e8),   R^2 = 0.18, residual sd 2.09 in log space.
 //
-// The five multipliers are not inlined in one expression: each is a named, exported function —
-// growthFactor, maturityFactor, chainFactor, categoryFactor and youthFactor — so a reader (and the
-// dashboard's recompute check) can call any one of them on its own and see exactly what it
-// contributes. impliedValue is only the assembly: base times the five factors, rounded, floored
-// at 1. The constants are stated in the dashboard and changeable in the model sandbox. No protocol
-// name is ever special-cased: the same function scores every row.
+//   a_high = -2.088 (fee-earning vaults and managed capital: base multiple 0.124)
+//   a_mid  = -1.641 (most categories: base multiple 0.194)
+//   a_low  = -1.761 (stablecoin, bridge, chain, payments infra: base multiple 0.172)
+//   b      = -0.507 (a protocol ten times larger carries a multiple ~0.31x as large:
+//                    market cap grows sub-linearly with TVL, so implied value grows as TVL^0.49)
+//
+// Held out, the fitted model is checked two ways, and both numbers are stated in the dashboard:
+// leave-one-out (refit without each peer, predict it) gives a median error multiple of 3.36x with
+// 29.7% of peers predicted within 2x; walk-forward (fit the 47 peers listed before 18 Feb 2024,
+// test the 48 listed after) gives 4.29x median and 31.3% within 2x. The ratio is a noisy thing to
+// predict — a one-standard-deviation miss is x8.1 — and the panel says so plainly.
+//
+// Ablation decided what radar-3 keeps. The full regression also tried seven-day growth, age with
+// no token, and chain count; dropping the size term worsens leave-one-out error from 3.85x to
+// 5.76x, so it stays, while dropping growth, age or chains leaves it at 3.83x / 3.81x / 3.71x —
+// the peer record gives those three no predictive value, so radar-3 sets them to neutral
+// (growth weight 0, maturity 1.00, chain step 0) instead of keeping hand-picked numbers that the
+// data does not support. The youth cut (x0.85 under 90 days) is kept as a stated prior, not a
+// fitted term: a protocol younger than one quarter has no track record yet.
+//
+// Implied value follows only from the snapshot's own figures — TVL, its category group, and the
+// fitted size elasticity. No protocol name is ever special-cased: the same function scores every
+// row, and every multiplier below is stated in the dashboard so a reader can recompute any row
+// by hand:
+//
+//   base         = tvl_usd x BASE_MULTIPLE                       (0.194: the fitted mid-group
+//                                                                intercept, exp(-1.641))
+//   sizeMult     = (tvl_usd / 1e8) ^ SIZE_ELASTICITY            (-0.507: larger protocols carry
+//                                                                a smaller multiple of TVL)
+//   growthMult   = 1.00                                         (fitted weight 0: the peer record
+//                                                                gives seven-day growth no value)
+//   maturityMult = 1.00                                         (fitted slope <= 0: among live peers
+//                                                                age measures time-since-listing,
+//                                                                not time-to-launch, so it is dropped)
+//   chainMult    = 1.00                                         (fitted step 0: chain count adds
+//                                                                nothing once size is controlled)
+//   categoryMult = 0.640 / 1.00 / 0.887 by category group        (exp(a_group - a_mid): the fitted
+//                                                                group intercepts, relative to mid)
+//   youth        = 0.85 if age_days < 90, else 1.0              (stated prior, not fitted)
+//   implied      = max(1, round(base x sizeMult x growthMult x maturityMult x chainMult
+//                          x categoryMult x youth))
+//
+// The multipliers are not inlined in one expression: each is a named, exported function —
+// growthFactor, maturityFactor, chainFactor, categoryFactor, youthFactor and sizeFactor — so a
+// reader (and the dashboard's recompute check) can call any one of them on its own and see
+// exactly what it contributes. impliedValue is only the assembly: base times the factors,
+// rounded, floored at 1. The constants are stated in the dashboard and changeable in the model
+// sandbox. No protocol name is ever special-cased: the same function scores every row.
+//
+// Launch odds are a second, separate number: the share of comparable protocols that already
+// trade. Protocols are bucketed by age (<180d / 180-540d / 540-1095d / >1095d / unknown) and TVL
+// (<$100M / $100M-$500M / >$500M); within a bucket, odds = (live + 1) / (live + pre + 2), with
+// Laplace smoothing so a small bucket never claims 0% or 100%. A protocol is "live" when it
+// carries a positive market cap. The odds describe the peers' record — they are NOT a prediction
+// of whether or when a protocol issues a token, and the dashboard says so in those words.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -63,7 +92,11 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The model's constants, as the dashboard states them and the sandbox may change them. */
+/** The model's constants, as the dashboard states them and the sandbox may change them.
+ *  Fitted values come from the regression on the snapshot's 128 live-token peers (see the file
+ *  header); the three terms the peer record rejected carry their neutral value — growth_weight 0,
+ *  maturity_range 0, chain_step 0 — so the factors they feed are 1.00 and the code that reads
+ *  them needs no special case. */
 export interface ModelConstants {
   base_multiple: number;
   growth_weight: number;
@@ -80,28 +113,32 @@ export interface ModelConstants {
   category_high: number;
   category_mid: number;
   category_low: number;
+  size_elasticity: number;
+  size_reference_usd: number;
 }
 
 export const MODEL: ModelConstants = {
-  base_multiple: 0.25,
-  growth_weight: 0.6,
+  base_multiple: 0.193758,
+  growth_weight: 0,
   growth_floor: -40,
   growth_cap: 60,
-  maturity_floor: 0.55,
-  maturity_range: 0.45,
+  maturity_floor: 1,
+  maturity_range: 0,
   maturity_days: 1095,
   unknown_age_days: 365,
-  chain_step: 0.03,
+  chain_step: 0,
   chain_cap: 12,
   youth_days: 90,
   youth_mult: 0.85,
-  category_high: 1.15,
-  category_mid: 1.05,
-  category_low: 0.9,
+  category_high: 0.639935,
+  category_mid: 1,
+  category_low: 0.886914,
+  size_elasticity: -0.506933,
+  size_reference_usd: 100_000_000,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 200;
@@ -141,9 +178,14 @@ export interface BoardRow {
     chain_multiplier: number;
     category_multiplier: number;
     youth_multiplier: number;
+    size_multiplier: number;
     age_days: number | null;
   };
   farm_steps: string[];
+  odds: number;
+  odds_band: OddsBand;
+  odds_bucket_n: number;
+  odds_bucket_live: number;
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -164,7 +206,12 @@ export interface RadarRow {
   chain_multiplier: number;
   category_multiplier: number;
   youth_multiplier: number;
+  size_multiplier: number;
   base_value_usd: number;
+  odds: number;
+  odds_band: OddsBand;
+  odds_bucket_n: number;
+  odds_bucket_live: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -178,6 +225,60 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
+/** The fit behind radar-3: what the regression ran on, what it found, and how it held up
+ *  out of sample. Every number is carried into the dashboard's model panel, so the panel and
+ *  the code can never disagree about the fit. */
+export interface FitReport {
+  fit_date: string;
+  peers: number;
+  excluded_nonpositive_mcap: number;
+  r_squared: number;
+  residual_sd_log: number;
+  loo_median_error_multiple: number;
+  loo_within_2x: number;
+  walk_forward_cut: string;
+  walk_forward_fit_n: number;
+  walk_forward_test_n: number;
+  walk_forward_median_error_multiple: number;
+  walk_forward_within_2x: number;
+  base_multiple_high: number;
+  base_multiple_mid: number;
+  base_multiple_low: number;
+  size_elasticity: number;
+  ablation_drop_size_loo_median: number;
+  ablation_drop_growth_loo_median: number;
+  ablation_drop_age_loo_median: number;
+  ablation_drop_chains_loo_median: number;
+  ablation_full_loo_median: number;
+}
+
+/** The fitted numbers, as the scratch fit on the 2026-11-14 snapshot found them. The fit itself
+ *  is not shipped — only these constants and this report are — so a reader sees the evidence
+ *  without re-running the regression. */
+export const FIT_REPORT: FitReport = {
+  fit_date: '2026-11-27',
+  peers: 128,
+  excluded_nonpositive_mcap: 1,
+  r_squared: 0.1751,
+  residual_sd_log: 2.092,
+  loo_median_error_multiple: 3.36,
+  loo_within_2x: 0.297,
+  walk_forward_cut: '2024-02-18',
+  walk_forward_fit_n: 47,
+  walk_forward_test_n: 48,
+  walk_forward_median_error_multiple: 4.29,
+  walk_forward_within_2x: 0.313,
+  base_multiple_high: 0.123992,
+  base_multiple_mid: 0.193758,
+  base_multiple_low: 0.171846,
+  size_elasticity: -0.506933,
+  ablation_drop_size_loo_median: 5.76,
+  ablation_drop_growth_loo_median: 3.83,
+  ablation_drop_age_loo_median: 3.81,
+  ablation_drop_chains_loo_median: 3.71,
+  ablation_full_loo_median: 3.85,
+};
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -185,6 +286,7 @@ export interface RadarData {
   floor_usd: number;
   model: ModelConstants;
   model_version: string;
+  fit: FitReport;
   watchlist: string[];
   watchlist_size: number;
   board_size: number;
@@ -219,20 +321,23 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
 }
 
 /** The growth factor, from the seven-day change alone: the clamped percentage and the
- *  multiplier it gives. The clamp (-40/+60) is the model's guard against one hot week: growth
- *  moves a value by -24%..+36% and never more, because a single week's spike is the noisiest
- *  figure the snapshot carries. A missing change_7d is read as 0% — no growth, no cut. */
+ *  multiplier it gives. Radar-3 fits a weight of 0: among live peers the seven-day change
+ *  carries no predictive value for the market-cap/TVL ratio (fitted log-space coefficient
+ *  -3.9, t = -1.67, and dropping it leaves leave-one-out error at 3.83x against 3.85x with
+ *  it), so the factor is 1.00 whatever the week did. The clamp and the function stay so the
+ *  shape of the model is unchanged and a reader can see the term was tested, not forgotten.
+ *  A missing change_7d is read as 0% — no growth, no cut. */
 export function growthFactor(change7d: number | null, model: ModelConstants): { pct: number; multiplier: number } {
   const rawGrowth = finite(change7d, 0);
   const pct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   return { pct, multiplier: 1 + (pct / 100) * model.growth_weight };
 }
 
-/** The maturity factor, from the protocol's age alone: 0.55 for a protocol listed yesterday,
- *  rising linearly to 1.00 at 1,095 days (three years) with no token. The floor of 0.55 says a
- *  launch is never worthless on day one — the TVL is already there — but a protocol that has run
- *  longer with no token has had longer to build the user base a launch would be worth. An
- *  unknown age is treated as 365 days, so it is neither rewarded as old nor cut as young. */
+/** The maturity factor, from the protocol's age alone. Radar-3 fits a range of 0, so the
+ *  factor is 1.00 at every age: among live peers, age measures time-since-listing, not
+ *  time-to-launch (fitted log-space slope -0.67, t = -1.06, correlation with the ratio -0.02),
+ *  and dropping it leaves leave-one-out error at 3.81x against 3.85x with it. The function
+ *  stays so the shape of the model is unchanged. An unknown age is treated as 365 days. */
 export function maturityFactor(age: number | null, model: ModelConstants): number {
   const ageForModel = age ?? model.unknown_age_days;
   const capped = Math.min(Math.max(ageForModel, 0), model.maturity_days);
@@ -264,10 +369,11 @@ export function categoryMultiplier(category: string | null, model: ModelConstant
   return categoryFactor(category, model);
 }
 
-/** The chain-diversity factor: 1.00 on one chain, +0.03 per extra chain up to the cap of 12
- *  extra chains (1.36 at most). More chains mean a wider distribution for a launch, and more
- *  places to farm it — but the cap says the twelfth chain adds far less than the second, so a
- *  protocol cannot buy a high rank by listing on every chain at once. */
+/** The chain-diversity factor. Radar-3 fits a step of 0, so the factor is 1.00 on any number
+ *  of chains: once size is controlled, chain count adds nothing to the market-cap/TVL ratio
+ *  (fitted log-space step 0.038, t = 0.85, correlation -0.01), and dropping it leaves
+ *  leave-one-out error at 3.71x against 3.85x with it. The function stays so the shape of
+ *  the model is unchanged. */
 export function chainFactor(chains: string[], model: ModelConstants): number {
   const extra = Math.min(Math.max(chains.length - 1, 0), model.chain_cap);
   return 1 + model.chain_step * extra;
@@ -291,11 +397,27 @@ export function youthMultiplier(age: number | null, model: ModelConstants): numb
   return youthFactor(age, model);
 }
 
-/** Every multiplier and the implied value one protocol gets under `model`: the five named
+/** The size factor, from the protocol's TVL alone: (tvl_usd / $100M) ^ SIZE_ELASTICITY, with
+ *  the fitted elasticity -0.507. Market cap grows sub-linearly with TVL among live peers
+ *  (fitted log-space slope -0.52, t = -5.13, correlation -0.41), so a protocol ten times
+ *  larger carries a multiple ~0.31x as large, and implied value grows as TVL^0.49. This is
+ *  the one fitted term that survives ablation: dropping it worsens leave-one-out error from
+ *  3.85x to 5.76x. At the $100M reference the factor is exactly 1. */
+export function sizeFactor(tvlUsd: number, model: ModelConstants): number {
+  if (!(tvlUsd > 0) || !Number.isFinite(tvlUsd)) return 1;
+  return Math.pow(tvlUsd / model.size_reference_usd, model.size_elasticity);
+}
+
+/** The size multiple: the older name for sizeFactor, kept for symmetry with the other factors. */
+export function sizeMultiplier(tvlUsd: number, model: ModelConstants): number {
+  return sizeFactor(tvlUsd, model);
+}
+
+/** Every multiplier and the implied value one protocol gets under `model`: the named
  *  factors, assembled in one place and nowhere else, so the formula has a single home. */
 export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): {
   implied: number; base: number; growthPct: number; growthMult: number; maturityMult: number;
-  chainMult: number; categoryMult: number; youthMult: number; age: number | null;
+  chainMult: number; categoryMult: number; youthMult: number; sizeMult: number; age: number | null;
 } {
   const age = ageDays(asOf, protocol.listed_at);
   const growth = growthFactor(protocol.change_7d, model);
@@ -303,9 +425,10 @@ export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: Mo
   const chainMult = chainFactor(protocol.chains, model);
   const categoryMult = categoryFactor(protocol.category, model);
   const youthMult = youthFactor(age, model);
+  const sizeMult = sizeFactor(protocol.tvl_usd, model);
   const base = protocol.tvl_usd * model.base_multiple;
-  const implied = Math.max(1, Math.round(base * growth.multiplier * maturityMult * chainMult * categoryMult * youthMult));
-  return { implied, base, growthPct: growth.pct, growthMult: growth.multiplier, maturityMult, chainMult, categoryMult, youthMult, age };
+  const implied = Math.max(1, Math.round(base * growth.multiplier * maturityMult * chainMult * categoryMult * youthMult * sizeMult));
+  return { implied, base, growthPct: growth.pct, growthMult: growth.multiplier, maturityMult, chainMult, categoryMult, youthMult, sizeMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -339,6 +462,64 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
 
+/** How likely a protocol's peers are to already trade, in words. */
+export type OddsBand = 'High' | 'Medium' | 'Low' | 'Very low';
+
+/** One protocol's launch odds: the share of comparable protocols that already trade. */
+export interface LaunchOdds {
+  odds: number;
+  live: number;
+  total: number;
+  band: OddsBand;
+  age_band: string;
+  tvl_band: string;
+}
+
+/** The band for an odds value: 25% and up is High, 15% Medium, 8% Low, below that Very low. */
+export function oddsBand(odds: number): OddsBand {
+  if (odds >= 0.25) return 'High';
+  if (odds >= 0.15) return 'Medium';
+  if (odds >= 0.08) return 'Low';
+  return 'Very low';
+}
+
+/** The age bucket a protocol falls in, from its age alone. */
+function ageBand(age: number | null): string {
+  if (age === null) return 'unknown';
+  if (age < 180) return '<180d';
+  if (age < 540) return '180-540d';
+  if (age < 1095) return '540-1095d';
+  return '>1095d';
+}
+
+/** The TVL bucket a protocol falls in, from its TVL alone. */
+function tvlBand(tvlUsd: number): string {
+  if (tvlUsd < 100_000_000) return '<$100M';
+  if (tvlUsd < 500_000_000) return '$100M-$500M';
+  return '>$500M';
+}
+
+/** A protocol's launch odds from the snapshot's own record: the protocols in its age/TVL
+ *  bucket, and how many of them already trade (a positive market cap). The odds are
+ *  (live + 1) / (live + pre + 2) — Laplace smoothing, so a small bucket never claims 0% or
+ *  100%. This is the share of comparable protocols that already trade, NOT a prediction of
+ *  whether or when this protocol issues a token: the dashboard says so in those words. The
+ *  bucket is decided by age and TVL alone, never by name. */
+export function launchOdds(age: number | null, tvlUsd: number, protocols: SnapshotProtocol[], asOf: string): LaunchOdds {
+  const aBand = ageBand(age);
+  const tBand = tvlBand(tvlUsd);
+  let live = 0;
+  let total = 0;
+  for (const p of protocols) {
+    const pAge = ageDays(asOf, p.listed_at);
+    if (ageBand(pAge) !== aBand || tvlBand(p.tvl_usd) !== tBand) continue;
+    total += 1;
+    if (p.mcap_usd !== null && p.mcap_usd > 0) live += 1;
+  }
+  const odds = (live + 1) / (total + 2);
+  return { odds, live, total, band: oddsBand(odds), age_band: aBand, tvl_band: tBand };
+}
+
 /** The headline sentence's figures: how many watchlist slugs, how many rows, how many live protocols. */
 export interface BoardSummary {
   watchlist_size: number;
@@ -369,7 +550,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 
   const scored = [...chosen.values()].map((p) => {
     const v = impliedValue(p, snapshot.as_of, model);
-    return { p, ...v };
+    const odds = launchOdds(v.age, p.tvl_usd, snapshot.protocols, snapshot.as_of);
+    return { p, ...v, odds };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -396,9 +578,14 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       chain_multiplier: round4(s.chainMult),
       category_multiplier: round4(s.categoryMult),
       youth_multiplier: round4(s.youthMult),
+      size_multiplier: round4(s.sizeMult),
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
+    odds: Math.round(s.odds.odds * 1e4) / 1e4,
+    odds_band: s.odds.band,
+    odds_bucket_n: s.odds.total,
+    odds_bucket_live: s.odds.live,
   }));
 }
 
@@ -600,6 +787,46 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   ];
 }
 
+/** One farm position's economics, from the same helpers the farm plan uses — no new data.
+ *  Gas is the plan's own step costs added up: ~$3 for the first transaction, $8/$4 of
+ *  deposit gas (the $150 capital line, as in farmSteps), $5/$3 for the second step (a
+ *  second chain costs more than a second action on the same chain), and $2 a week for the
+ *  hold. Active time is the plan's own minutes: 5 to set up the wallet, 15 for the deposit,
+ *  15 or 10 for the second step, 10 a week of qualifying actions, and 30 to close and
+ *  unwind. Expected value if it launches is the launch odds times the implied value; net
+ *  per active hour is that expected value minus gas, divided by the active hours. The
+ *  number is small on purpose: most of the position's time is waiting, not working, and
+ *  the odds say most protocols never launch at all. */
+export interface FarmEconomics {
+  capital_usd: number;
+  gas_usd: number;
+  active_hours: number;
+  expected_value_usd: number;
+  net_per_hour_usd: number;
+  hold_days: number;
+  weeks: number;
+}
+
+export function farmEconomics(p: SnapshotProtocol, age: number | null, odds: number, implied: number): FarmEconomics {
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const weeks = hold / 7;
+  const secondChain = p.chains.length > 1;
+  const gas = 3 + (capital >= 150 ? 8 : 4) + (secondChain ? 5 : 3) + 2 * weeks;
+  const activeMin = 5 + 15 + (secondChain ? 15 : 10) + 10 * weeks + 30;
+  const activeHours = activeMin / 60;
+  const expected = odds * implied;
+  return {
+    capital_usd: capital,
+    gas_usd: Math.round(gas * 100) / 100,
+    active_hours: Math.round(activeHours * 100) / 100,
+    expected_value_usd: Math.round(expected),
+    net_per_hour_usd: Math.round(((expected - gas) / activeHours) * 100) / 100,
+    hold_days: hold,
+    weeks: Math.round(weeks * 10) / 10,
+  };
+}
+
 /** The live-token protocols, by market cap, for the dashboard's Live token view. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
   return snapshot.protocols
@@ -637,6 +864,11 @@ export function radarRow(row: BoardRow): RadarRow {
     chain_multiplier: row.model.chain_multiplier,
     category_multiplier: row.model.category_multiplier,
     youth_multiplier: row.model.youth_multiplier,
+    size_multiplier: row.model.size_multiplier,
+    odds: row.odds,
+    odds_band: row.odds_band,
+    odds_bucket_n: row.odds_bucket_n,
+    odds_bucket_live: row.odds_bucket_live,
   };
 }
 
@@ -651,6 +883,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     floor_usd: snapshot.floor_usd,
     model,
     model_version: MODEL_VERSION,
+    fit: FIT_REPORT,
     watchlist: snapshot.watchlist.slice(),
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,

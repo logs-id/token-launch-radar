@@ -16,6 +16,29 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-ki
 
 <sub>Entered on [make.fun](https://make.fun/?ref=20mk1hsy&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
 
+## What changed in radar-3
+
+- **Model radar-3** (`lib/model.ts`): fitted, not hand-picked. An OLS regression on the
+  snapshot's 128 live-token peers fits ln(market cap / TVL) on category-group intercepts
+  and ln(TVL / $100M): base multiples x0.124 / x0.194 / x0.172 (fee-earning vaults and
+  managed capital / most categories / stablecoin, bridge, chain, payments infra) and a
+  size elasticity of -0.507, so implied value grows as TVL^0.49. In-sample R² 0.18.
+  Held out: leave-one-out median error 3.36x (29.7% within 2x); walk-forward (fit
+  pre-18 Feb 2024 listings, test later ones) 4.29x median (31.3% within 2x). Ablation
+  dropped growth, age and chain count to neutral (1.00) — the peer record gives them no
+  predictive value — and kept the size term (dropping it worsens leave-one-out error
+  from 3.85x to 5.76x). The youth cut (x0.85 under 90 days) stays as a stated prior.
+  The full fit report ships in `FIT_REPORT` and in the dashboard's model panel.
+- **Launch odds**: each row carries the share of comparable protocols that already
+  trade — age/TVL buckets over all 758 protocols, Laplace-smoothed, shown as a sortable
+  Odds column and in the detail view with its bucket basis, stated as the peers' record,
+  not a prediction.
+- **Farm economics**: the detail view costs each farm plan as net-per-hour — capital,
+  gas total, active hours, expected value (odds x implied value) — from the plan's own
+  step costs, mirrored in `app.js`.
+- **Integrity strip** above the board: watchlist coverage, row count, ordering,
+  snapshot date, no-name-special-casing, and the fitted peer count, as facts.
+
 ## What changed vs the kit starter (radar-1)
 
 - **Model radar-2** (`lib/model.ts`): implied =

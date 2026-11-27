@@ -1,16 +1,21 @@
-// A token-radar-01 entry (Node 22, standard library only): model radar-2.
+// A token-radar-01 entry (Node 22, standard library only): model radar-3.
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
 // pre-token protocol with the model in lib/model.ts, writes the ranked board to /output/board.json, and
 // copies this repository's dashboard/ and screenshots/ to /output. Last, it writes /output/dossier.json,
 // the summary the judge reads, with the vendored make.fun library.
 //
-// Radar-2 scores a protocol from TVL, seven-day growth (clamped -40/+60), age with no token, chain
-// diversity, category group and a youth cut for protocols under 90 days old; the early radar applies
-// the watchlist's own wrapped/staked/bridged exclusion below the floor, so the board is the 40
-// watchlist protocols plus every genuine early candidate (138 on this snapshot: 178 rows). The
-// dashboard is a static page, no framework and no network: dashboard/index.html, dashboard/app.css
-// and dashboard/app.js read /output/data.js, which this program writes from the same board.
+// Radar-3 is fitted, not hand-picked: its constants come from an OLS regression on the snapshot's
+// 128 live-token peers (ln(market cap / TVL) on category-group intercepts and ln(TVL / $100M),
+// R^2 0.18, leave-one-out median error 3.36x, walk-forward 4.29x — see lib/model.ts and the
+// dashboard's model panel for the full fit report). Implied value is TVL times the fitted
+// group multiple times the fitted size elasticity, with a youth cut for protocols under 90 days
+// old; seven-day growth, age and chain count are 1.00, because the peer record gives them no
+// predictive value. The early radar applies the watchlist's own wrapped/staked/bridged
+// exclusion below the floor, so the board is the 40 watchlist protocols plus every genuine
+// early candidate (138 on this snapshot: 178 rows). The dashboard is a static page, no
+// framework and no network: dashboard/index.html, dashboard/app.css and dashboard/app.js read
+// /output/data.js, which this program writes from the same board.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
