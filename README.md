@@ -34,18 +34,28 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-ki
   lending, DEX/liquidity, yield/farm, derivatives, prediction, staking, insurance, chain),
   a second-chain step for multi-chain protocols (or a second, different action for
   single-chain ones), weekly activity, hold period by age, claim-safety step, and an
-  unwind/risk step. Every step carries cost and time.
+  unwind/risk step. Every step carries cost and time. The per-category actions live in
+  the `CATEGORY_STEPS` / `SECOND_CATEGORY_STEPS` tables in `lib/model.ts` (table-driven,
+  with a general template as fallback); the step texts are unchanged.
 - **Dashboard** (`dashboard/`): new chain filter, Watchlist-only toggle, search by
   name/slug/category/chain, sortable columns (incl. chains), watchlist badge on rows,
   detail view with the full model breakdown (base value, growth/maturity/chain/category/
   youth multipliers) and a recompute check against board.json. Static, no network URLs.
-  Dashboard source 36,514 bytes (< 64 KiB, so the dossier shows it whole).
+  Dashboard source 38,314 bytes (< 64 KiB, so the dossier shows it whole).
+- **Export CSV**: the board has an Export CSV button that downloads the rows currently
+  shown (after search, filters and sorting) as `token-launch-radar.csv` with rank, name,
+  category, chain, TVL and implied value per row. The board also has a sortable
+  "Implied / $1M TVL" column (implied value per $1M of TVL), so capital efficiency can
+  be compared across protocols of very different size.
 
 ## Local run (verified 2026-11-27)
 
 ```
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input/snapshot.json
 # token radar: 758 protocols, 40 on the watchlist, 178 rows scored (138 early, 24 live set aside)
+# token radar: top 5 by implied value: #1 Steakhouse Financial $785,330,869, #2 Gauntlet
+#   $493,091,209, #3 Veda $470,362,036, #4 USDD $198,324,950, #5 Upshift $172,458,581
+# token radar: total implied value of the 178-row board: $3,738,559,551
 python3 ../verify_gate.py   # 21 passed, 0 failed (see ../verify_gate.py)
 ```
 
@@ -55,5 +65,5 @@ python3 ../verify_gate.py   # 21 passed, 0 failed (see ../verify_gate.py)
 - Output is deterministic (two runs byte-identical); dossier.json rebuilds byte-identical
   (Buffer comparison) at 722 KB, under the 1.5 MB cap.
 - Screenshots are fresh, taken with headless Chromium (puppeteer-core + pipe) from the
-  new dashboard: 1-board.png 1440x900 154 KiB, 2-detail.png 1440x900 206 KiB (Steakhouse
-  detail dialog open), 3-filtered.png 1440x900 154 KiB (Risk Curators, 33 rows).
+  new dashboard: 1-board.png 1440x900 162 KiB, 2-detail.png 1440x900 205 KiB (Steakhouse
+  detail dialog open), 3-filtered.png 1440x900 163 KiB (Risk Curators, 33 rows).

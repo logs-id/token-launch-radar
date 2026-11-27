@@ -87,7 +87,12 @@ for (const name of shots) {
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
+// A short summary on stdout: the five strongest rows and the board's total implied value.
+const totalImplied = board.reduce((sum, r) => sum + r.implied_value_usd, 0);
+const topFive = board.slice(0, 5).map((r) => `  #${r.rank} ${r.name}: $${r.implied_value_usd.toLocaleString('en-US')}`);
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n` +
+    `token radar: top 5 by implied value:\n${topFive.join('\n')}\n` +
+    `token radar: total implied value of the ${board.length}-row board: $${totalImplied.toLocaleString('en-US')}\n`,
 );

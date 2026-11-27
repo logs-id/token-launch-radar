@@ -75,6 +75,8 @@ a { color: var(--accent); }
 .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
 .field > button { min-height: 36px; padding: 0 var(--step-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); }
 .field > button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.field > button.export { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.perm { color: var(--muted); }
 .count { margin-left: auto; color: var(--muted); font-size: 13px; align-self: center; }
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }

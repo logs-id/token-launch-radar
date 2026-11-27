@@ -26,6 +26,34 @@
     if (days >= 365) return (days / 365).toFixed(1) + 'y';
     return Math.max(0, Math.round(days)) + 'd';
   }
+  // Implied value per $1M of TVL: how much launch value each million of locked value carries.
+  function impliedPerM(row) {
+    if (!row.tvl_usd) return 0;
+    return (row.implied_value_usd / row.tvl_usd) * 1e6;
+  }
+  // Download the rows currently shown (after search, filters and sorting) as a CSV file:
+  // rank, name, category, chain, TVL and implied value, one row per protocol.
+  function csvEscape(value) {
+    var s = String(value === null || value === undefined ? '' : value);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function exportCsv() {
+    var list = sortedRows(rows());
+    var lines = [['rank', 'name', 'category', 'chain', 'tvl_usd', 'implied_value_usd'].join(',')];
+    list.forEach(function (r) {
+      lines.push([
+        r.rank, r.name, r.category || '', (r.chains || []).join(';'), r.tvl_usd, r.implied_value_usd
+      ].map(csvEscape).join(','));
+    });
+    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'token-launch-radar.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
   // The model in one function (radar-2): the page recomputes a row from the snapshot figures and
   // checks the number board.json carries, so the page's code and the board's data are visibly the
   // same arithmetic. Same function, same constants, as lib/model.ts — no name is special-cased.
@@ -177,6 +205,7 @@
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
       else if (key === 'chains') { av = (a.chains || []).length; bv = (b.chains || []).length; }
+      else if (key === 'perM') { av = impliedPerM(a); bv = impliedPerM(b); }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -225,6 +254,7 @@
       chains.map(function (c) { return el('option', { value: c, text: c, selected: c === state.chain ? 'selected' : null }); })
     );
     chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
+    var exportBtn = el('button', { type: 'button', class: 'button export', text: 'Export CSV', onclick: exportCsv });
     var watchToggle = el('button', { type: 'button', 'aria-pressed': state.watchlistOnly ? 'true' : 'false', text: 'Watchlist only', onclick: function () { state.watchlistOnly = !state.watchlistOnly; render(); } });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
@@ -233,6 +263,7 @@
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Watchlist' }), watchToggle),
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Export' }), exportBtn),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
@@ -279,6 +310,7 @@
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
         )),
+        el('td', { class: 'num perm', text: fmtUsd(impliedPerM(r)) }),
         el('td', null, el('span', { class: 'status', text: 'no token' }))
       );
       tbody.appendChild(tr);
@@ -294,6 +326,7 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('implied', 'Implied value'),
+            sortHeader('perM', 'Implied / $1M TVL'),
             el('th', { scope: 'col', text: 'Token' })
           )),
           tbody

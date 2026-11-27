@@ -389,35 +389,113 @@ function holdDaysFor(age: number | null): number {
   return 30;
 }
 
-/** The category's one action, in the words a farmer can follow. */
-function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
-  const c = (p.category ?? '').toLowerCase();
-  const name = p.name;
-  if (c.includes('curator') || c.includes('allocator')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the vault shares until the season ends.`;
-  if (c.includes('basis')) return `Deposit $${capital} of USDC into ${name}'s basis vault on ${chain} and hold the vault receipt.`;
-  if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield-bearing asset on ${chain} and hold it in the same wallet.`;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('uncollateralized')) return `Supply $${capital} of USDC to ${name} on ${chain}, borrow no more than a third of it, and keep the position open.`;
-  if (c.includes('dex') || c.includes('liquidity manager')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} in the narrow range it suggests and keep the position open.`;
-  if (c.includes('yield') || c.includes('leveraged farm') || c.includes('farm')) return `Deposit $${capital} into ${name}'s highest-yield vault on ${chain} and keep the receipt token.`;
-  if (c.includes('derivative') || c.includes('perpetual') || c.includes('options')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedged position, not a leveraged bet.`;
-  if (c.includes('prediction')) return `Fund $${capital} and place one market position on ${name}, then leave it to settle.`;
-  if (c.includes('restak') || c.includes('staking')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt token.`;
-  if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain} and keep the policy until it expires.`;
-  if (c.includes('chain')) return `Use $${capital} in ${name}'s own app on its chain: bridge in, swap once, and hold the app's receipt.`;
-  if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${name} on ${chain} and hold it.`;
-  return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
+/** One row of the farm-step table: which categories it covers, and the first action it gives them. */
+export interface CategorySteps {
+  match: (category: string) => boolean;
+  action: (name: string, capital: number, chain: string) => string;
 }
 
-/** A second, different action on the protocol, so the farm is more than one deposit. */
+/** The farm plan's first action, as a table instead of a chain of ifs: the table decides which
+ *  action a category gets, in the old if-chain's order, so a category matching two rows takes the
+ *  first, exactly as before. Each action is built from the protocol's own name, capital and chain,
+ *  never from a hand-written list of names. A category the table does not cover falls back to the
+ *  general deposit in actionFor. */
+export const CATEGORY_STEPS: CategorySteps[] = [
+  {
+    match: (c) => c.includes('curator') || c.includes('allocator'),
+    action: (name, capital, chain) => `Deposit $${capital} into a ${name} vault on ${chain} and keep the vault shares until the season ends.`,
+  },
+  {
+    match: (c) => c.includes('basis'),
+    action: (name, capital, chain) => `Deposit $${capital} of USDC into ${name}'s basis vault on ${chain} and hold the vault receipt.`,
+  },
+  {
+    match: (c) => c.includes('rwa'),
+    action: (name, capital, chain) => `Mint $${capital} of the protocol's yield-bearing asset on ${chain} and hold it in the same wallet.`,
+  },
+  {
+    match: (c) => c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('uncollateralized'),
+    action: (name, capital, chain) => `Supply $${capital} of USDC to ${name} on ${chain}, borrow no more than a third of it, and keep the position open.`,
+  },
+  {
+    match: (c) => c.includes('dex') || c.includes('liquidity manager'),
+    action: (name, capital, chain) => `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} in the narrow range it suggests and keep the position open.`,
+  },
+  {
+    match: (c) => c.includes('yield') || c.includes('leveraged farm') || c.includes('farm'),
+    action: (name, capital, chain) => `Deposit $${capital} into ${name}'s highest-yield vault on ${chain} and keep the receipt token.`,
+  },
+  {
+    match: (c) => c.includes('derivative') || c.includes('perpetual') || c.includes('options'),
+    action: (name, capital, chain) => `Deposit $${capital} of USDC as margin on ${name} and open one small hedged position, not a leveraged bet.`,
+  },
+  {
+    match: (c) => c.includes('prediction'),
+    action: (name, capital, chain) => `Fund $${capital} and place one market position on ${name}, then leave it to settle.`,
+  },
+  {
+    match: (c) => c.includes('restak') || c.includes('staking'),
+    action: (name, capital, chain) => `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt token.`,
+  },
+  {
+    match: (c) => c.includes('insurance'),
+    action: (name, capital, chain) => `Buy $${capital} of cover from ${name} on ${chain} and keep the policy until it expires.`,
+  },
+  {
+    match: (c) => c.includes('chain'),
+    action: (name, capital, chain) => `Use $${capital} in ${name}'s own app on its chain: bridge in, swap once, and hold the app's receipt.`,
+  },
+  {
+    match: (c) => c.includes('stable'),
+    action: (name, capital, chain) => `Mint or deposit $${capital} of the stable asset through ${name} on ${chain} and hold it.`,
+  },
+];
+
+/** The category's first action, in the words a farmer can follow: the table's row, or the general
+ *  deposit for a category the table does not cover. */
+function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  const entry = CATEGORY_STEPS.find((e) => e.match(c));
+  if (entry !== undefined) return entry.action(p.name, capital, chain);
+  return `Deposit $${capital} of USDC into ${p.name} on ${chain} and keep the position open.`;
+}
+
+/** One row of the second-action table: which categories it covers, and the second action it gives them. */
+export interface SecondCategorySteps {
+  match: (category: string) => boolean;
+  second: (name: string, small: number, chain: string) => string;
+}
+
+/** The farm plan's second, different action, as a table in the same shape as CATEGORY_STEPS and in
+ *  the old if-chain's order: a category the table does not cover falls back to the general second
+ *  action in secondActionFor. */
+export const SECOND_CATEGORY_STEPS: SecondCategorySteps[] = [
+  {
+    match: (c) => c.includes('lend') || c.includes('cdp') || c.includes('collateral'),
+    second: (name, small, chain) => `Borrow $${small} against the supply on ${name}, swap it for USDC on ${chain}, and repay it within the week.`,
+  },
+  {
+    match: (c) => c.includes('dex') || c.includes('liquidity manager'),
+    second: (name, small, chain) => `Swap $${small} through ${name}'s main pool on ${chain} so the wallet shows both providing and trading.`,
+  },
+  {
+    match: (c) => c.includes('curator') || c.includes('allocator') || c.includes('yield') || c.includes('farm'),
+    second: (name, small, chain) => `Move $${small} into a second ${name} vault on ${chain} with a different strategy from the first.`,
+  },
+  {
+    match: (c) => c.includes('derivative') || c.includes('perpetual') || c.includes('prediction'),
+    second: (name, small, chain) => `Close the first position on ${name} and open a second one half its size, on the other side of the market.`,
+  },
+];
+
+/** A second, different action on the protocol, so the farm is more than one deposit: the table's
+ *  row, or the general second action for a category the table does not cover. */
 function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
-  const name = p.name;
   const small = Math.max(10, Math.round(capital / 5));
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Borrow $${small} against the supply on ${name}, swap it for USDC on ${chain}, and repay it within the week.`;
-  if (c.includes('dex') || c.includes('liquidity manager')) return `Swap $${small} through ${name}'s main pool on ${chain} so the wallet shows both providing and trading.`;
-  if (c.includes('curator') || c.includes('allocator') || c.includes('yield') || c.includes('farm')) return `Move $${small} into a second ${name} vault on ${chain} with a different strategy from the first.`;
-  if (c.includes('derivative') || c.includes('perpetual') || c.includes('prediction')) return `Close the first position on ${name} and open a second one half its size, on the other side of the market.`;
-  return `Do one more on-chain action on ${name} — a swap, a vote or a claim — worth about $${small} on ${chain}.`;
+  const entry = SECOND_CATEGORY_STEPS.find((e) => e.match(c));
+  if (entry !== undefined) return entry.second(p.name, small, chain);
+  return `Do one more on-chain action on ${p.name} — a swap, a vote or a claim — worth about $${small} on ${chain}.`;
 }
 
 /**
